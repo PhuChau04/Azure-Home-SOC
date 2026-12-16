@@ -1,7 +1,7 @@
 <h1>Home SOC in Azure: Brute-Force Detection with Microsoft Sentinel</h1>
 
 <h2>Description</h2>
-I built a small security operations center (SOC) in Microsoft Azure for my Cyber Attack and Defend course (IS 4543, UTSA, Fall 2025). I deployed a Windows 10 VM, sent its security logs to Microsoft Sentinel, attacked it with an RDP brute-force attack from Kali Linux, and wrote a KQL analytics rule that turns repeated failed logins into a high-severity Sentinel incident. Because the VM had a public IP, it also drew real brute-force attempts from the internet, which the same logs captured.
+I built a small security operations center (SOC) in Microsoft Azure for my Cyber Attack and Defend course (IS 4543, UTSA, Fall 2025). I deployed a Windows 10 VM, sent its security logs to Microsoft Sentinel, attacked it with an RDP brute-force attack from Kali Linux, and wrote a KQL analytics rule that turns repeated failed logins into a high-severity Sentinel incident. Because the VM had a public IP with RDP open, it also drew real login attempts from strangers on the internet, which showed up in the same logs.
 
 <h2>Languages and Utilities Used</h2>
 
@@ -23,12 +23,11 @@ I built a small security operations center (SOC) in Microsoft Azure for my Cyber
 - <b>Threat detection engineering:</b> writing a KQL query for Windows Event ID 4625 and turning it into a scheduled analytics rule
 - <b>Incident triage:</b> reviewing the resulting incident in Sentinel
 
-<h2>Key Takeaways</h2>
+<h2>Results</h2>
 
-- <b>Exposed services get attacked fast.</b> Leaving RDP open to the internet brought in failed logins against common usernames (ADMINISTRATOR, VIEWADMIN, MIKE, SHARE and others) from people who were not me.
-- <b>Event ID 4625 is the core brute-force signal</b> on Windows: every failed logon, mine and the internet's, showed up as 4625 in Sentinel.
-- <b>One query, one rule, one incident.</b> My rule caught 1,372 failed logons against a single account and raised a high-severity incident.
-- <b>KQL is close to SQL</b> but adds operators like `summarize`, `extend` and `project`, which I learned from Microsoft's KQL documentation.
+- <b>Simulated attack detected:</b> my KQL query found 1,372 failed logons (Event ID 4625) against the account I targeted with Hydra.
+- <b>Detection automated:</b> the query runs as a scheduled Sentinel analytics rule every 10 minutes, and when it fired, Sentinel opened a high-severity incident.
+- <b>Real-world attacks observed:</b> the logs also captured failed logons from internet attackers guessing common usernames such as ADMINISTRATOR, VIEWADMIN, MIKE and SHARE.
 
 <h2>Lab Architecture</h2>
 
@@ -107,11 +106,11 @@ SecurityEvent
 ```
 
 - `where` keeps only failed logons (4625) for user accounts
-- `summarize ... by Account` counts failures per account and keeps the latest time, computer and source IP
+- `summarize ... by Account` counts failures per account, keeps the most recent time, and picks one sample computer and source IP with `any()`
 - `where FailedAttempts >= 5` keeps only accounts over the threshold
 - `extend` and `project` label the result and show only the useful columns
 
-The query found 1,372 failed logons against one account on Win10VM.
+Run over the period of my Hydra attack, the query found 1,372 failed logons against the account I targeted, all on Win10VM.
 
 <p align="center"><img width="750" alt="KQL query" src="images/10-kql-failed-logins.png" /><br />Figure 10: KQL query and result</p>
 
@@ -120,16 +119,26 @@ I turned the query into a scheduled analytics rule, "Multiple Failed Login Attem
 <p align="center"><img width="600" alt="Rule general" src="images/11-analytics-rule-general.png" /><br />Figure 11: Analytics rule details</p>
 <p align="center"><img width="600" alt="Rule logic" src="images/12-analytics-rule-logic.png" /><br />Figure 12: Rule logic and scheduling</p>
 
-When the rule fired, Sentinel opened a high-severity incident.
+Each run of the rule only looks at the last 30 minutes, so it raises an incident when the threshold is crossed in that window. When it fired, Sentinel opened a high-severity incident.
 
 <p align="center"><img width="750" alt="Sentinel incident" src="images/13-sentinel-incident.png" /><br />Figure 13: The resulting Sentinel incident</p>
+
+<h2>What I Learned</h2>
+
+- <b>Azure from scratch.</b> This was my first time using Azure. I learned how resource groups, virtual networks and VMs fit together, and that many Azure services, Sentinel and log ingestion included, are billed by usage, so cost is something to watch even in a lab.
+- <b>Anything public gets attacked.</b> I did not realize at first that my VM still had a public IP. Strangers on the internet were already trying to log in to it over RDP. That showed me why exposed RDP is one of the most common ways into a network, and why it should sit behind a VPN, Bastion or IP allowlist.
+- <b>Reading Windows security logs.</b> Event ID 4625 ("An account failed to log on") is the main signal for password guessing on Windows. Filtering on it pulled out every login attempt, both mine and the internet's.
+- <b>KQL.</b> KQL felt familiar because I already knew SQL, but I had to learn `summarize` to aggregate, `extend` to add calculated columns and `project` to choose output columns. Microsoft's KQL documentation got me to a beginner level fast.
+- <b>From a query to a detection.</b> A query I run by hand only answers a question once. Making it an analytics rule meant choosing a schedule, a lookback window and an alert threshold, which control how quickly an attack is caught and how noisy the alerts are.
+- <b>A rule only catches what it is built for.</b> My rule counts failures per account, so it is very good at catching one account being hammered, as with Hydra. Attackers who try many different usernames a few times each can stay under a per-account threshold, which is why real SOCs also count failures per source IP.
+- <b>Lab safety habits.</b> Taking a known-safe snapshot before attacking meant I could roll back if something broke. I also learned to be flexible with tools: the Kali image in Azure was command-line only and missing tools, so I switched to my VMware Kali VM.
 
 <h2>How I Would Defend the VM</h2>
 
 - Remove RDP from the internet: use Azure Bastion, a VPN or just-in-time VM access instead of a public RDP port
 - Restrict the network security group to known source IPs
 - Enforce strong passwords, account lockout and MFA
-- Add an automated response (a Sentinel playbook) that blocks the attacking IP or emails the analyst
+- Add an automated response (a Sentinel playbook) that blocks the attacking IP or emails the analyst; I saw that Sentinel supports email notifications for incidents but did not set them up in this lab
 
 <h2>What I Would Improve Next</h2>
 
