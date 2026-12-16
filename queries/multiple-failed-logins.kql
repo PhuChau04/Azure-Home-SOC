@@ -1,0 +1,14 @@
+// Microsoft Sentinel scheduled analytics rule: "Multiple Failed Login Attempts"
+// Runs every 10 minutes over the last 30 minutes; alerts when any row is returned.
+SecurityEvent
+| where EventID == 4625                 // An account failed to log on
+| where AccountType == "User"
+| summarize FailedAttempts = count(),
+    TimeGenerated = max(TimeGenerated),
+    Computer = any(Computer),
+    EventID = any(EventID),
+    IpAddress = any(IpAddress)
+    by Account
+| where FailedAttempts >= 5
+| extend Activity = "Multiple Failed Login Attempts"
+| project TimeGenerated, Account, Computer, EventID, Activity, FailedAttempts, AttackerIP = IpAddress
